@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Объёмы работ</title>
 <script>
-  // Запоминаем адрес до загрузки скрипта Telegram: он дописывает свои параметры в тот же «#» через «&»
+  // Запоминаем адрес до загрузки скрипта Telegram: он работает с частью после «#»
   window.__startHash = location.hash;
+  window.__startSearch = location.search;
 </script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
@@ -46,9 +47,9 @@
 <button id="fallback">Пересчитать</button>
 
 <script>
-// Данные приходят в адресе после «#» в параметре d: #d=base64url(JSON) вида
+// Данные приходят в параметре адреса d: ?d=base64url(JSON) вида
 //   {"v":1,"r":[[task_id, название, объём, единица, можно_править(1/0)], ...]}
-// Telegram добавляет свои параметры: #d=...&tgWebAppData=...&tgWebAppVersion=... - берём только d.
+// Часть после «#» занимает Telegram (tgWebAppData=...), поэтому данные - в «?»; старые ссылки с #d= тоже читаются.
 // Обратно боту уходит Telegram.WebApp.sendData(JSON): {"v":1,"q":{task_id: новый_объём, ...}} - только изменённые.
 const tg = window.Telegram ? window.Telegram.WebApp : null;
 
@@ -64,18 +65,26 @@ function num(s) {
   return Number.isFinite(v) && v >= 0 ? v : null;
 }
 
-function payloadFromHash(hash) {
+function payloadFromUrl(search, hash) {
+  const fromSearch = new URLSearchParams(search || "").get("d");
+  if (fromSearch) return fromSearch;
   const parts = String(hash || "").replace(/^#/, "").split("&");
   const d = parts.find(p => p.startsWith("d="));
-  return d ? d.slice(2) : parts[0];  // без метки d= - старый формат ссылки
+  return d ? d.slice(2) : "";
 }
 
 let data = { v: 1, r: [] };
+let loaded = false;
 try {
-  data = decode(payloadFromHash(window.__startHash || location.hash));
+  const raw = payloadFromUrl(window.__startSearch || location.search, window.__startHash || location.hash);
+  if (!raw) throw new Error("в адресе нет данных");
+  data = decode(raw);
+  loaded = Array.isArray(data.r) && data.r.length > 0;
+  if (!loaded) throw new Error("пустой список работ");
 } catch (e) {
-  document.getElementById("msg").textContent = "Не удалось прочитать объёмы. Откройте таблицу заново из чата.";
-  document.getElementById("msg").className = "err";
+  const m = document.getElementById("msg");
+  m.textContent = "Не удалось прочитать объёмы (" + e.message + "). Откройте таблицу заново кнопкой под последним расчётом объёмов.";
+  m.className = "err";
 }
 
 const tbody = document.getElementById("rows");
@@ -133,7 +142,9 @@ function submit() {
   if (tg && tg.sendData) tg.sendData(payload);  // закрывает окно, бот получает web_app_data
 }
 
-if (tg && tg.initData !== undefined && tg.MainButton) {
+if (!loaded) {
+  if (tg) tg.ready();  // без данных кнопку «Пересчитать» не показываем: ошибка остаётся на экране
+} else if (tg && tg.initData !== undefined && tg.MainButton) {
   tg.ready();
   tg.expand();
   tg.MainButton.setText("Пересчитать");
