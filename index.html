@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Объёмы работ</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  /* цвета берём из темы Telegram, чтобы таблица выглядела родной в светлой и тёмной теме */
+  :root {
+    --bg: var(--tg-theme-bg-color, #fff);
+    --text: var(--tg-theme-text-color, #000);
+    --hint: var(--tg-theme-hint-color, #888);
+    --sec: var(--tg-theme-secondary-bg-color, #f2f2f2);
+    --accent: var(--tg-theme-button-color, #2481cc);
+  }
+  body { margin: 0; padding: 12px; background: var(--bg); color: var(--text);
+         font: 15px/1.35 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  .hint { color: var(--hint); font-size: 13px; margin: 0 0 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 8px 4px; border-bottom: 1px solid var(--sec); vertical-align: middle; }
+  td.n { width: 22px; color: var(--hint); }
+  td.q { width: 110px; text-align: right; white-space: nowrap; }
+  td.u { width: 34px; color: var(--hint); padding-left: 4px; }
+  input { width: 88px; box-sizing: border-box; padding: 6px; text-align: right; font: inherit;
+          color: var(--text); background: var(--sec); border: 1px solid transparent; border-radius: 6px; }
+  input:focus { outline: none; border-color: var(--accent); }
+  input.changed { border-color: var(--accent); }
+  .ro { color: var(--hint); }
+  .err { color: #d33; }
+  #fallback { display: none; margin-top: 16px; width: 100%; padding: 12px; font: inherit; color: #fff;
+              background: var(--accent); border: 0; border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>Объёмы работ</h1>
+<p class="hint">Поменяйте цифры и нажмите «Пересчитать». Серые строки входят в составные работы и меняются
+  через их общий объём.</p>
+<table><tbody id="rows"></tbody></table>
+<p id="msg" class="hint"></p>
+<button id="fallback">Пересчитать</button>
+
+<script>
+// Данные приходят в адресе после «#»: base64url(JSON) вида
+//   {"v":1,"r":[[task_id, название, объём, единица, можно_править(1/0)], ...]}
+// Обратно боту уходит Telegram.WebApp.sendData(JSON): {"v":1,"q":{task_id: новый_объём, ...}} - только изменённые.
+const tg = window.Telegram ? window.Telegram.WebApp : null;
+
+function decode(hash) {
+  const b64 = hash.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64 + "===".slice((b64.length + 3) % 4));
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function num(s) {
+  const v = Number(String(s).trim().replace(",", "."));
+  return Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+let data = { v: 1, r: [] };
+try {
+  data = decode(location.hash.slice(1));
+} catch (e) {
+  document.getElementById("msg").textContent = "Не удалось прочитать объёмы. Откройте таблицу заново из чата.";
+  document.getElementById("msg").className = "err";
+}
+
+const tbody = document.getElementById("rows");
+const inputs = [];
+data.r.forEach((row, i) => {
+  const [task, title, qty, unit, editable] = row;
+  const tr = document.createElement("tr");
+  const cell = (cls, content) => {
+    const td = document.createElement("td");
+    if (cls) td.className = cls;
+    if (content instanceof Node) td.append(content); else td.textContent = content;
+    tr.append(td);
+  };
+  cell("n", String(i + 1));
+  cell(editable ? "" : "ro", title);
+  if (editable) {
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.inputMode = "decimal";
+    inp.value = String(qty).replace(".", ",");
+    inp.dataset.task = task;
+    inp.dataset.orig = String(qty);
+    inp.addEventListener("input", () => {
+      const v = num(inp.value);
+      inp.classList.toggle("changed", v !== null && v !== Number(inp.dataset.orig));
+      inp.style.borderColor = v === null ? "#d33" : "";
+    });
+    inputs.push(inp);
+    cell("q", inp);
+  } else {
+    cell("q ro", String(qty).replace(".", ","));
+  }
+  cell("u", unit);
+  tbody.append(tr);
+});
+
+function submit() {
+  const q = {};
+  for (const inp of inputs) {
+    const v = num(inp.value);
+    if (v === null) {
+      document.getElementById("msg").textContent = "Проверьте поля, выделенные красным: нужно число не меньше 0.";
+      document.getElementById("msg").className = "err";
+      inp.focus();
+      return;
+    }
+    if (v !== Number(inp.dataset.orig)) q[inp.dataset.task] = v;
+  }
+  if (!Object.keys(q).length) {
+    document.getElementById("msg").textContent = "Вы ничего не поменяли.";
+    document.getElementById("msg").className = "hint";
+    return;
+  }
+  const payload = JSON.stringify({ v: 1, q });
+  if (tg && tg.sendData) tg.sendData(payload);  // закрывает окно, бот получает web_app_data
+}
+
+if (tg && tg.initData !== undefined && tg.MainButton) {
+  tg.ready();
+  tg.expand();
+  tg.MainButton.setText("Пересчитать");
+  tg.MainButton.onClick(submit);
+  tg.MainButton.show();
+} else {
+  // открыто в обычном браузере (проверка вёрстки): кнопка на странице
+  const b = document.getElementById("fallback");
+  b.style.display = "block";
+  b.onclick = submit;
+}
+</script>
+</body>
+</html>
