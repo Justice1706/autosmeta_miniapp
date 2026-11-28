@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Объёмы работ</title>
+<title>Автосмета</title>
 <script>
   // Запоминаем адрес до загрузки скрипта Telegram: он работает с частью после «#»
   window.__startHash = location.hash;
@@ -22,47 +22,50 @@
   body { margin: 0; padding: 12px; background: var(--bg); color: var(--text);
          font: 15px/1.35 -apple-system, "Segoe UI", Roboto, sans-serif; }
   h1 { font-size: 17px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 18px 0 4px; }
   .hint { color: var(--hint); font-size: 13px; margin: 0 0 12px; }
   table { width: 100%; border-collapse: collapse; }
   td { padding: 8px 4px; border-bottom: 1px solid var(--sec); vertical-align: middle; }
   td.n { width: 22px; color: var(--hint); }
-  td.q { width: 110px; text-align: right; white-space: nowrap; }
+  td.q { width: 96px; text-align: right; white-space: nowrap; }
   td.u { width: 34px; color: var(--hint); padding-left: 4px; }
-  input { width: 88px; box-sizing: border-box; padding: 6px; text-align: right; font: inherit;
+  td.s { width: 92px; text-align: right; white-space: nowrap; color: var(--hint); font-size: 13px; }
+  input { width: 80px; box-sizing: border-box; padding: 6px; text-align: right; font: inherit;
           color: var(--text); background: var(--sec); border: 1px solid transparent; border-radius: 6px; }
   input:focus { outline: none; border-color: var(--accent); }
   input.changed { border-color: var(--accent); }
   .ro { color: var(--hint); }
   .err { color: #d33; }
+  .total { margin-top: 12px; font-weight: 600; text-align: right; }
   #fallback { display: none; margin-top: 16px; width: 100%; padding: 12px; font: inherit; color: #fff;
               background: var(--accent); border: 0; border-radius: 8px; }
 </style>
 </head>
 <body>
-<h1>Объёмы работ</h1>
-<p class="hint">Поменяйте цифры и нажмите «Пересчитать». Серые строки входят в составные работы и меняются
-  через их общий объём.</p>
+<h1 id="title">Автосмета</h1>
+<p id="lead" class="hint"></p>
 <table><tbody id="rows"></tbody></table>
+<div id="extras"></div>
+<p id="total" class="total"></p>
 <p id="msg" class="hint"></p>
 <button id="fallback">Пересчитать</button>
 
 <script>
-// Данные приходят в параметре адреса d: ?d=base64url(JSON) вида
-//   {"v":1,"r":[[task_id, название, объём, единица, можно_править(1/0)], ...]}
-// Часть после «#» занимает Telegram (tgWebAppData=...), поэтому данные - в «?»; старые ссылки с #d= тоже читаются.
-// Обратно боту уходит Telegram.WebApp.sendData(JSON): {"v":1,"q":{task_id: новый_объём, ...}} - только изменённые.
+// Данные приходят в параметре адреса d: ?d=base64url(JSON). Две страницы (поле p):
+//   p="vol" - объёмы:  {"r":[[task, название, объём, единица, можно_править(1/0)], ...]}
+//   p="est" - смета:   {"r":[[task, название, объём, единица, можно_править, сумма], ...],
+//                       "x":[[task, название, единица, значение|null], ...]  - доп. позиции (пустые поля),
+//                       "t": итог}
+// Обратно боту - Telegram.WebApp.sendData(JSON): {"v":1,"p":..,"q":{task: объём},"x":{task: объём|null}}
+// (q - только изменённые объёмы; x - изменённые доп. позиции: число > 0 включает, пусто/0 исключает).
 const tg = window.Telegram ? window.Telegram.WebApp : null;
+const $ = id => document.getElementById(id);
 
 function decode(hash) {
   const b64 = hash.replace(/-/g, "+").replace(/_/g, "/");
   const bin = atob(b64 + "===".slice((b64.length + 3) % 4));
   const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
   return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-function num(s) {
-  const v = Number(String(s).trim().replace(",", "."));
-  return Number.isFinite(v) && v >= 0 ? v : null;
 }
 
 function payloadFromUrl(search, hash) {
@@ -73,72 +76,122 @@ function payloadFromUrl(search, hash) {
   return d ? d.slice(2) : "";
 }
 
-let data = { v: 1, r: [] };
+function num(s) {
+  const t = String(s).trim().replace(",", ".");
+  if (t === "") return 0;
+  const v = Number(t);
+  return Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+const money = v => Number(v || 0).toLocaleString("ru-RU", { maximumFractionDigits: 0 }) + " ₽";
+const fmt = v => String(v).replace(".", ",");
+
+function showError(text) {
+  $("msg").textContent = text;
+  $("msg").className = "err";
+}
+
+let data = { v: 1, p: "vol", r: [] };
 let loaded = false;
 try {
   const raw = payloadFromUrl(window.__startSearch || location.search, window.__startHash || location.hash);
   if (!raw) throw new Error("в адресе нет данных");
   data = decode(raw);
-  loaded = Array.isArray(data.r) && data.r.length > 0;
+  loaded = Array.isArray(data.r) && (data.r.length > 0 || (data.x || []).length > 0);
   if (!loaded) throw new Error("пустой список работ");
 } catch (e) {
-  const m = document.getElementById("msg");
-  m.textContent = "Не удалось прочитать объёмы (" + e.message + "). Откройте таблицу заново кнопкой под последним расчётом объёмов.";
-  m.className = "err";
+  showError("Не удалось прочитать данные (" + e.message + "). Откройте таблицу заново кнопкой под последним сообщением бота.");
 }
 
-const tbody = document.getElementById("rows");
-const inputs = [];
-data.r.forEach((row, i) => {
-  const [task, title, qty, unit, editable] = row;
+const isEst = data.p === "est";
+$("title").textContent = isEst ? "Смета" : "Объёмы работ";
+$("lead").textContent = isEst
+  ? "Поменяйте объёмы или заполните дополнительные позиции и нажмите «Пересчитать» - бот пересчитает смету. " +
+    "Пустое поле или 0 - позиция в смету не входит."
+  : "Поменяйте цифры и нажмите «Пересчитать». Серые строки входят в составные работы и меняются через их общий объём.";
+
+function makeInput(value, onChange) {
+  const inp = document.createElement("input");
+  inp.type = "text";
+  inp.inputMode = "decimal";
+  inp.value = value === null || value === undefined ? "" : fmt(value);
+  inp.dataset.orig = value === null || value === undefined ? "0" : String(value);
+  inp.addEventListener("input", () => {
+    const v = num(inp.value);
+    inp.classList.toggle("changed", v !== null && v !== Number(inp.dataset.orig));
+    inp.style.borderColor = v === null ? "#d33" : "";
+    if (onChange) onChange();
+  });
+  return inp;
+}
+
+function addRow(tbody, cells) {
   const tr = document.createElement("tr");
-  const cell = (cls, content) => {
+  for (const [cls, content] of cells) {
     const td = document.createElement("td");
     if (cls) td.className = cls;
     if (content instanceof Node) td.append(content); else td.textContent = content;
     tr.append(td);
-  };
-  cell("n", String(i + 1));
-  cell(editable ? "" : "ro", title);
-  if (editable) {
-    const inp = document.createElement("input");
-    inp.type = "text";
-    inp.inputMode = "decimal";
-    inp.value = String(qty).replace(".", ",");
-    inp.dataset.task = task;
-    inp.dataset.orig = String(qty);
-    inp.addEventListener("input", () => {
-      const v = num(inp.value);
-      inp.classList.toggle("changed", v !== null && v !== Number(inp.dataset.orig));
-      inp.style.borderColor = v === null ? "#d33" : "";
-    });
-    inputs.push(inp);
-    cell("q", inp);
-  } else {
-    cell("q ro", String(qty).replace(".", ","));
   }
-  cell("u", unit);
   tbody.append(tr);
+}
+
+const inputs = [];   // [{task, inp}] - объёмы работ
+const extras = [];   // [{task, inp}] - доп. позиции
+data.r.forEach((row, i) => {
+  const [task, title, qty, unit, editable, sum] = row;
+  let qcell;
+  if (editable) {
+    const inp = makeInput(qty);
+    inputs.push({ task, inp });
+    qcell = ["q", inp];
+  } else {
+    qcell = ["q ro", fmt(qty)];
+  }
+  const cells = [["n", String(i + 1)], [editable ? "" : "ro", title], qcell, ["u", unit]];
+  if (isEst) cells.push(["s", money(sum)]);
+  addRow($("rows"), cells);
 });
 
+if (isEst && (data.x || []).length) {
+  const h = document.createElement("h2");
+  h.textContent = "Дополнительные позиции";
+  const t = document.createElement("table");
+  const tb = document.createElement("tbody");
+  t.append(tb);
+  $("extras").append(h, t);
+  data.x.forEach(([task, title, unit, value], i) => {
+    const inp = makeInput(value);
+    inp.placeholder = "—";
+    extras.push({ task, inp });
+    addRow(tb, [["n", String(i + 1)], ["", title], ["q", inp], ["u", unit]]);
+  });
+}
+if (isEst) $("total").textContent = "Итого сейчас: " + money(data.t) + " (после правок пересчитает бот)";
+
 function submit() {
-  const q = {};
-  for (const inp of inputs) {
-    const v = num(inp.value);
-    if (v === null) {
-      document.getElementById("msg").textContent = "Проверьте поля, выделенные красным: нужно число не меньше 0.";
-      document.getElementById("msg").className = "err";
+  const q = {}, x = {};
+  for (const { task, inp } of inputs.concat(extras)) {
+    if (num(inp.value) === null) {
+      showError("Проверьте поля, выделенные красным: нужно число не меньше 0.");
       inp.focus();
       return;
     }
-    if (v !== Number(inp.dataset.orig)) q[inp.dataset.task] = v;
   }
-  if (!Object.keys(q).length) {
-    document.getElementById("msg").textContent = "Вы ничего не поменяли.";
-    document.getElementById("msg").className = "hint";
+  for (const { task, inp } of inputs) {
+    const v = num(inp.value);
+    if (v !== Number(inp.dataset.orig)) q[task] = v;
+  }
+  for (const { task, inp } of extras) {
+    const v = num(inp.value);
+    if (v !== Number(inp.dataset.orig)) x[task] = v > 0 ? v : null;
+  }
+  if (!Object.keys(q).length && !Object.keys(x).length) {
+    $("msg").textContent = "Вы ничего не поменяли.";
+    $("msg").className = "hint";
     return;
   }
-  const payload = JSON.stringify({ v: 1, q });
+  const payload = JSON.stringify({ v: 1, p: isEst ? "est" : "vol", q, x });
   if (tg && tg.sendData) tg.sendData(payload);  // закрывает окно, бот получает web_app_data
 }
 
@@ -152,7 +205,7 @@ if (!loaded) {
   tg.MainButton.show();
 } else {
   // открыто в обычном браузере (проверка вёрстки): кнопка на странице
-  const b = document.getElementById("fallback");
+  const b = $("fallback");
   b.style.display = "block";
   b.onclick = submit;
 }
