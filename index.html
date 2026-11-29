@@ -59,6 +59,8 @@
   .warn { color: #d9b300; }               /* предупреждения (например, коэффициент за высоту) - жёлтые */
   .hyp, .hyp-legend { color: #ff8a00; }     /* «!» - гипотетическая позиция, её нужно проверить */
   .hyp { font-weight: 700; margin-right: 4px; }
+  .must { color: #e5484d; font-weight: 700; }   /* «!» укрывки - обязательно к ручному заполнению */
+  .must-note { color: #e5484d; }
   .err { color: #e5484d; margin: 12px 2px; }
   #fallback { display: none; margin-top: 16px; width: 100%; padding: 13px; font: inherit; font-weight: 600;
               color: #fff; background: var(--accent); border: 0; border-radius: 10px; }
@@ -73,7 +75,7 @@
 // Данные - в адресе: ?d=base64url(JSON) или ?z=base64url(zlib(JSON)) (длинная смета). Страницы (поле p):
 //   vol: {"r":[[task, название, объём, ед, можно_править, гипотеза]], "f":[факты], "w":[проверьте], "n":[пояснения]}
 //   est: {"b":[[task, название, объём, ед, можно_править, сумма, [[код, позиция, кол-во, ед, цена, сумма, коэф]], гипотеза]],
-//         "x":[[task, название, ед, значение|null, сумма]], "t": итог, "a":[допущения], "w":[предупреждения], "u":[без цены]}
+//         "x":[[task, название, ед, значение|null, сумма, группа cover|extra]], "t": итог, "a":[допущения], "w":[предупреждения], "u":[без цены]}
 // Обратно - Telegram.WebApp.sendData(JSON): {"v":1,"p":..,"a":"ok"?,"q":{task: объём},"x":{task: объём|null}}
 const tg = window.Telegram ? window.Telegram.WebApp : null;
 const $ = id => document.getElementById(id);
@@ -236,13 +238,22 @@ function renderEstimate(app) {
     card.append(d);
   });
   app.append(card);
-  if ((data.x || []).length) {
-    app.append(el("h2", "", "Дополнительно"));
-    const xc = el("div", "card");
-    data.x.forEach(([task, title, unit, value, sum]) =>
-      xc.append(row(title, "", valueBox(value, unit, true, "x", task), value ? money(sum) : "")));
-    app.append(xc, el("p", "note", "Пустое поле или 0 - позиция в смету не входит."));
+  const xrow = ([task, title, unit, value, sum]) => row(title, "", valueBox(value, unit, true, "x", task), value ? money(sum) : "");
+  const cover = (data.x || []).filter(x => x[5] === "cover");
+  const other = (data.x || []).filter(x => x[5] !== "cover");
+  if (cover.length) {
+    const h = el("h2");
+    h.append(el("span", "must", "! "), document.createTextNode("Укрывка объекта"));
+    const c = el("div", "card");
+    cover.forEach(x => c.append(xrow(x)));
+    app.append(h, el("p", "note must-note", "! - обязательно к ручному заполнению"), c);
   }
+  if (other.length) {
+    const c = el("div", "card");
+    other.forEach(x => c.append(xrow(x)));
+    app.append(el("h2", "", "Дополнительно"), c);
+  }
+  if (cover.length || other.length) app.append(el("p", "note", "Пустое поле или 0 - позиция в смету не входит."));
   const t = el("div", "total");
   t.append(el("span", "", "Итого"), el("span", "", money(data.t)));
   app.append(t);
