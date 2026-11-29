@@ -229,7 +229,7 @@ function renderEstimate(app) {
     const list = el("div", "items");
     items.forEach(([code, name, q, u, price, cost, coef]) => {
       const line = el("div");
-      line.append(el("span", "", `${name}: ${fmt(q)} ${u} × ${fmt(price)}${coef ? " (" + coef + ")" : ""}`), el("span", "", money(cost)));
+      line.append(el("span", "", `${name}: ${fmt(q)} ${u} × ${fmt(price)}${coef ? " " + coef : ""}`), el("span", "", money(cost)));
       list.append(line);
     });
     d.append(s, list);
