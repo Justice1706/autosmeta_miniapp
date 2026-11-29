@@ -178,7 +178,7 @@ function valueBox(qty, unit, editable, kind, task) {
   v.append(el("span", "unit", unit || ""));
   return v;
 }
-const HYP_TEXT = "! - гипотетическая позиция (добавлена по догадке), её нужно проверить.";
+const HYP_TEXT = "! - позицию нужно проверить. Чтобы заменить позицию, напишите об этом в чат.";
 function warnings(list, hasHyp) {
   const box = notes(list, "warn");
   if (hasHyp) box.append(el("p", "note hyp-legend", HYP_TEXT));
