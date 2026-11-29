@@ -30,6 +30,9 @@
   .card { background: var(--sec); border-radius: 12px; padding: 4px 12px; margin: 0 0 12px; }
   .row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .row:last-child { border-bottom: 0; }
+  /* в смете каждая работа - отдельный раскрывающийся блок: разделитель рисуем между блоками */
+  .card > details { border-bottom: 1px solid var(--line); }
+  .card > details:last-child { border-bottom: 0; }
   .name { flex: 1; min-width: 0; }
   .name .t { overflow-wrap: anywhere; }
   .name .m { color: var(--hint); font-size: 12px; margin-top: 2px; }
