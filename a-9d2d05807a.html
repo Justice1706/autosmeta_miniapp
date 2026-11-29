@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Автосмета</title>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<script>
+  // Запоминаем адрес до загрузки скрипта Telegram: он работает с частью после «#»
+  window.__startHash = location.hash;
+  window.__startSearch = location.search;
+</script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  /* минималистично и в цветах темы Telegram (светлая/тёмная) */
+  :root {
+    --bg: var(--tg-theme-bg-color, #fff);
+    --text: var(--tg-theme-text-color, #111);
+    --hint: var(--tg-theme-hint-color, #8a8a8e);
+    --sec: var(--tg-theme-secondary-bg-color, #f2f2f5);
+    --accent: var(--tg-theme-button-color, #2481cc);
+    --line: color-mix(in srgb, var(--hint) 22%, transparent);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px 14px 24px; background: var(--bg); color: var(--text);
+         font: 15px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 2px; }
+  .sub { color: var(--hint); font-size: 13px; margin: 0 0 14px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+  .chip { background: var(--sec); border-radius: 999px; padding: 4px 10px; font-size: 13px; }
+  .card { background: var(--sec); border-radius: 12px; padding: 4px 12px; margin: 0 0 12px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  /* в смете каждая работа - отдельный раскрывающийся блок: разделитель рисуем между блоками */
+  .card > details { border-bottom: 1px solid var(--line); }
+  .card > details:last-child { border-bottom: 0; }
+  .name { flex: 1; min-width: 0; }
+  .name .t { overflow-wrap: anywhere; }
+  .name .m { color: var(--hint); font-size: 12px; margin-top: 2px; }
+  .ro .t { color: var(--hint); }
+  .val { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .unit { color: var(--hint); font-size: 13px; min-width: 28px; }
+  .num { color: var(--hint); font-size: 14px; }
+  .sum { white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; min-width: 78px; }
+  input { width: 76px; padding: 7px 8px; text-align: right; font: inherit; color: var(--text);
+          background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  input:focus { outline: none; border-color: var(--accent); }
+  input.changed { border-color: var(--accent); }
+  input.bad { border-color: #e5484d; }
+  details > summary { list-style: none; cursor: pointer; }
+  details > summary::-webkit-details-marker { display: none; }
+  .items { padding: 0 0 8px; font-size: 13px; color: var(--hint); }
+  .items div { display: flex; gap: 8px; padding: 3px 0; }
+  .items span:first-child { flex: 1; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: .03em;
+       margin: 18px 2px 6px; }
+  .total { display: flex; justify-content: space-between; font-size: 18px; font-weight: 600; padding: 12px 2px; }
+  .note { color: var(--hint); font-size: 13px; margin: 4px 2px; }
+  .warn { color: #d9b300; }               /* предупреждения (например, коэффициент за высоту) - жёлтые */
+  .hyp, .hyp-legend { color: #ff8a00; }     /* «!» - гипотетическая позиция, её нужно проверить */
+  .hyp { font-weight: 700; margin-right: 4px; }
+  .must { color: #e5484d; font-weight: 700; }   /* «!» укрывки - обязательно к ручному заполнению */
+  .must-note { color: #e5484d; }
+  .err { color: #e5484d; margin: 12px 2px; }
+  #fallback { display: none; margin-top: 16px; width: 100%; padding: 13px; font: inherit; font-weight: 600;
+              color: #fff; background: var(--accent); border: 0; border-radius: 10px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<p id="msg" class="note"></p>
+<button id="fallback"></button>
+
+<script>
+// Данные - в адресе: ?d=base64url(JSON) или ?z=base64url(zlib(JSON)) (длинная смета). Страницы (поле p):
+//   vol: {"r":[[task, название, объём, ед, можно_править, гипотеза]], "f":[факты], "w":[проверьте], "n":[пояснения]}
+//   est: {"b":[[task, название, объём, ед, можно_править, сумма, [[код, позиция, кол-во, ед, цена, сумма, коэф]], гипотеза]],
+//         "x":[[task, название, ед, значение|null, сумма, группа cover|extra]], "t": итог, "a":[допущения], "w":[предупреждения], "u":[без цены]}
+// Обратно - Telegram.WebApp.sendData(JSON): {"v":1,"p":..,"a":"ok"?,"q":{task: объём},"x":{task: объём|null}}
+const tg = window.Telegram ? window.Telegram.WebApp : null;
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text; return e; };
+const fmt = v => (v === null || v === undefined) ? "" : String(Math.round(v * 100) / 100).replace(".", ",");
+const money = v => Math.round(Number(v || 0)).toLocaleString("ru-RU") + " ₽";
+
+function num(s) {
+  const t = String(s).trim().replace(",", ".");
+  if (t === "") return 0;
+  const v = Number(t);
+  return Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+async function readData() {
+  const qs = new URLSearchParams(window.__startSearch || location.search);
+  let key = qs.get("d") ? "d" : (qs.get("z") ? "z" : "");
+  let raw = key ? qs.get(key) : "";
+  if (!raw) {  // старые ссылки: данные после «#»
+    const part = String(window.__startHash || location.hash).replace(/^#/, "").split("&").find(p => p.startsWith("d="));
+    if (part) { key = "d"; raw = part.slice(2); }
+  }
+  if (!raw) throw new Error("в адресе нет данных");
+  const b64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64 + "===".slice((b64.length + 3) % 4));
+  let bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  if (key === "z") {
+    if (!window.DecompressionStream) throw new Error("приложение Telegram устарело - обновите его");
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+const fields = [];   // {task, inp, kind: "q"|"x"}
+function input(value, kind, task) {
+  const inp = el("input");
+  inp.type = "text";
+  inp.inputMode = "decimal";
+  inp.value = fmt(value);
+  inp.placeholder = kind === "x" ? "—" : "";
+  inp.dataset.orig = String(value === null || value === undefined ? 0 : value);
+  inp.addEventListener("input", () => {
+    const v = num(inp.value);
+    inp.classList.toggle("bad", v === null);
+    inp.classList.toggle("changed", v !== null && v !== Number(inp.dataset.orig));
+    updateButton();
+  });
+  fields.push({ task, inp, kind });
+  return inp;
+}
+
+function changes() {
+  const q = {}, x = {};
+  let bad = null;
+  for (const { task, inp, kind } of fields) {
+    const v = num(inp.value);
+    if (v === null) { bad = bad || inp; continue; }
+    if (v === Number(inp.dataset.orig)) continue;
+    if (kind === "q") q[task] = v; else x[task] = v > 0 ? v : null;
+  }
+  return { q, x, bad, any: Object.keys(q).length + Object.keys(x).length > 0 };
+}
+
+let data, page;
+function buttonText() {
+  if (changes().any) return page === "est" ? "Пересчитать смету" : "Пересчитать объёмы";
+  return page === "est" ? "Закрыть" : "Рассчитать смету";
+}
+function updateButton() {
+  const t = buttonText();
+  if (tg && tg.MainButton && tg.initData !== undefined) tg.MainButton.setText(t);
+  $("fallback").textContent = t;
+}
+
+function submit() {
+  const c = changes();
+  if (c.bad) { $("msg").textContent = "Проверьте поля, выделенные красным: нужно число не меньше 0."; $("msg").className = "err"; c.bad.focus(); return; }
+  let payload;
+  if (c.any) payload = { v: 1, p: page, q: c.q, x: c.x };
+  else if (page === "vol") payload = { v: 1, p: "vol", a: "ok" };
+  else { if (tg) tg.close(); return; }
+  if (tg && tg.sendData) tg.sendData(JSON.stringify(payload));  // закрывает окно, бот получает web_app_data
+}
+
+function row(title, meta, valueNode, sumText, ro, hyp) {
+  const r = el("div", "row" + (ro ? " ro" : ""));
+  const n = el("div", "name");
+  const t = el("div", "t");
+  if (hyp) t.append(el("span", "hyp", "!"));
+  t.append(document.createTextNode(title));
+  n.append(t);
+  if (meta) n.append(el("div", "m", meta));
+  r.append(n);
+  if (valueNode) r.append(valueNode);
+  if (sumText !== undefined) r.append(el("div", "sum", sumText));
+  return r;
+}
+function valueBox(qty, unit, editable, kind, task) {
+  const v = el("div", "val");
+  v.append(editable ? input(qty, kind, task) : el("span", "num", fmt(qty)));
+  v.append(el("span", "unit", unit || ""));
+  return v;
+}
+const HYP_TEXT = "! - позицию нужно проверить. Чтобы заменить позицию, напишите об этом в чат.";
+function warnings(list, hasHyp) {
+  const box = notes(list, "warn");
+  if (hasHyp) box.append(el("p", "note hyp-legend", HYP_TEXT));
+  return box;
+}
+
+function notes(list, cls) {
+  const box = el("div");
+  (list || []).forEach(t => box.append(el("p", "note " + (cls || ""), t)));
+  return box;
+}
+
+function calcNo() {
+  const n = new URLSearchParams(window.__startSearch || location.search).get("n");
+  return n ? " · №" + n : "";
+}
+
+function renderVolumes(app) {
+  app.append(el("h1", "", "Объёмы работ" + calcNo()), el("p", "sub", "Проверьте цифры. Можно поправить прямо в полях."));
+  if ((data.f || []).length) {
+    const f = el("div", "facts");
+    data.f.forEach(t => f.append(el("span", "chip", t)));
+    app.append(f);
+  }
+  app.append(warnings(data.w, data.r.some(r => r[5])));
+  const card = el("div", "card");
+  data.r.forEach(([task, title, qty, unit, editable, hyp]) =>
+    card.append(row(title, editable ? "" : "входит в составную работу", valueBox(qty, unit, editable, "q", task), undefined, !editable, hyp)));
+  app.append(card);
+  if ((data.n || []).length) {
+    const d = el("details");
+    d.append(el("summary", "note", "Как посчитано ▾"), notes(data.n));
+    app.append(d);
+  }
+}
+
+function renderEstimate(app) {
+  app.append(el("h1", "", "Смета" + calcNo()), el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Объёмы можно поправить."));
+  app.append(warnings(data.w, data.b.some(b => b[7])));
+  const card = el("div", "card");
+  data.b.forEach(([task, title, qty, unit, editable, sum, items, hyp]) => {
+    const d = el("details");
+    const s = el("summary");
+    const value = qty === null || qty === undefined ? null : valueBox(qty, unit, editable, "q", task);
+    s.append(row(title, items.length + " поз.", value, money(sum), !editable, hyp));
+    value && value.addEventListener("click", e => e.preventDefault());  // клик по полю не раскрывает список
+    const list = el("div", "items");
+    items.forEach(([code, name, q, u, price, cost, coef]) => {
+      const line = el("div");
+      line.append(el("span", "", `${name}: ${fmt(q)} ${u} × ${fmt(price)}${coef ? " " + coef : ""}`), el("span", "", money(cost)));
+      list.append(line);
+    });
+    d.append(s, list);
+    card.append(d);
+  });
+  app.append(card);
+  const xrow = ([task, title, unit, value, sum]) => row(title, "", valueBox(value, unit, true, "x", task), value ? money(sum) : "");
+  const cover = (data.x || []).filter(x => x[5] === "cover");
+  const other = (data.x || []).filter(x => x[5] !== "cover");
+  if (cover.length) {
+    const h = el("h2");
+    h.append(el("span", "must", "! "), document.createTextNode("Укрывка объекта"));
+    const c = el("div", "card");
+    cover.forEach(x => c.append(xrow(x)));
+    app.append(h, el("p", "note must-note", "! - обязательно к ручному заполнению"), c);
+  }
+  if (other.length) {
+    const c = el("div", "card");
+    other.forEach(x => c.append(xrow(x)));
+    app.append(el("h2", "", "Дополнительно"), c);
+  }
+  if (cover.length || other.length) app.append(el("p", "note", "Пустое поле или 0 - позиция в смету не входит."));
+  const t = el("div", "total");
+  t.append(el("span", "", "Итого"), el("span", "", money(data.t)));
+  app.append(t);
+  if ((data.u || []).length) app.append(notes(data.u.map(x => "Не включено в итог: " + x), "warn"));
+  if ((data.a || []).length) {
+    const d = el("details");
+    d.append(el("summary", "note", "Допущения ▾"), notes(data.a));
+    app.append(d);
+  }
+}
+
+(async () => {
+  const app = $("app");
+  try {
+    data = await readData();
+    page = data.p === "est" ? "est" : "vol";
+    const ok = page === "est" ? (data.b || []).length || (data.x || []).length : (data.r || []).length;
+    if (!ok) throw new Error("пустой список работ");
+  } catch (e) {
+    app.append(el("h1", "", "Автосмета"));
+    app.append(el("p", "err", "Не удалось открыть данные (" + e.message + "). Откройте заново кнопкой под последним сообщением бота."));
+    if (tg) tg.ready();
+    return;
+  }
+  page === "est" ? renderEstimate(app) : renderVolumes(app);
+  if (tg && tg.initData !== undefined && tg.MainButton) {
+    tg.ready();
+    tg.expand();
+    // Telegram Desktop сворачивает окно вместо закрытия и потом показывает его снова со старыми данными.
+    // Свернули или ушли из окна - закрываем: следующая кнопка откроет свежий расчёт.
+    if (tg.onEvent) tg.onEvent("deactivated", () => tg.close());
+    tg.MainButton.onClick(submit);
+    tg.MainButton.show();
+  } else {
+    $("fallback").style.display = "block";  // обычный браузер (проверка вёрстки)
+    $("fallback").onclick = submit;
+  }
+  updateButton();
+})();
+</script>
+</body>
+</html>
