@@ -246,7 +246,7 @@ function renderEstimate(app) {
     h.append(el("span", "must", "! "), document.createTextNode("Укрывка объекта"));
     const c = el("div", "card");
     cover.forEach(x => c.append(xrow(x)));
-    app.append(h, el("p", "note must-note", "! - обязательно к ручному заполнению"), c);
+    app.append(h, el("p", "note must-note", "Обязательно к ручному заполнению"), c);
   }
   if (other.length) {
     const c = el("div", "card");
