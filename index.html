@@ -55,7 +55,9 @@
        margin: 18px 2px 6px; }
   .total { display: flex; justify-content: space-between; font-size: 18px; font-weight: 600; padding: 12px 2px; }
   .note { color: var(--hint); font-size: 13px; margin: 4px 2px; }
-  .warn { color: #c47f00; }
+  .warn { color: #d9b300; }               /* предупреждения (например, коэффициент за высоту) - жёлтые */
+  .hyp, .hyp-legend { color: #ff8a00; }     /* «!» - гипотетическая позиция, её нужно проверить */
+  .hyp { font-weight: 700; margin-right: 4px; }
   .err { color: #e5484d; margin: 12px 2px; }
   #fallback { display: none; margin-top: 16px; width: 100%; padding: 13px; font: inherit; font-weight: 600;
               color: #fff; background: var(--accent); border: 0; border-radius: 10px; }
@@ -68,8 +70,8 @@
 
 <script>
 // Данные - в адресе: ?d=base64url(JSON) или ?z=base64url(zlib(JSON)) (длинная смета). Страницы (поле p):
-//   vol: {"r":[[task, название, объём, ед, можно_править]], "f":[факты], "w":[проверьте], "n":[пояснения]}
-//   est: {"b":[[task, название, объём, ед, можно_править, сумма, [[код, позиция, кол-во, ед, цена, сумма, коэф]]]],
+//   vol: {"r":[[task, название, объём, ед, можно_править, гипотеза]], "f":[факты], "w":[проверьте], "n":[пояснения]}
+//   est: {"b":[[task, название, объём, ед, можно_править, сумма, [[код, позиция, кол-во, ед, цена, сумма, коэф]], гипотеза]],
 //         "x":[[task, название, ед, значение|null, сумма]], "t": итог, "a":[допущения], "w":[предупреждения], "u":[без цены]}
 // Обратно - Telegram.WebApp.sendData(JSON): {"v":1,"p":..,"a":"ok"?,"q":{task: объём},"x":{task: объём|null}}
 const tg = window.Telegram ? window.Telegram.WebApp : null;
@@ -157,10 +159,13 @@ function submit() {
   if (tg && tg.sendData) tg.sendData(JSON.stringify(payload));  // закрывает окно, бот получает web_app_data
 }
 
-function row(title, meta, valueNode, sumText, ro) {
+function row(title, meta, valueNode, sumText, ro, hyp) {
   const r = el("div", "row" + (ro ? " ro" : ""));
   const n = el("div", "name");
-  n.append(el("div", "t", title));
+  const t = el("div", "t");
+  if (hyp) t.append(el("span", "hyp", "!"));
+  t.append(document.createTextNode(title));
+  n.append(t);
   if (meta) n.append(el("div", "m", meta));
   r.append(n);
   if (valueNode) r.append(valueNode);
@@ -173,6 +178,13 @@ function valueBox(qty, unit, editable, kind, task) {
   v.append(el("span", "unit", unit || ""));
   return v;
 }
+const HYP_TEXT = "! - гипотетическая позиция (добавлена по догадке), её нужно проверить.";
+function warnings(list, hasHyp) {
+  const box = notes(list, "warn");
+  if (hasHyp) box.append(el("p", "note hyp-legend", HYP_TEXT));
+  return box;
+}
+
 function notes(list, cls) {
   const box = el("div");
   (list || []).forEach(t => box.append(el("p", "note " + (cls || ""), t)));
@@ -186,10 +198,10 @@ function renderVolumes(app) {
     data.f.forEach(t => f.append(el("span", "chip", t)));
     app.append(f);
   }
-  if ((data.w || []).length) app.append(notes(data.w, "warn"));
+  app.append(warnings(data.w, data.r.some(r => r[5])));
   const card = el("div", "card");
-  data.r.forEach(([task, title, qty, unit, editable]) =>
-    card.append(row(title, editable ? "" : "входит в составную работу", valueBox(qty, unit, editable, "q", task), undefined, !editable)));
+  data.r.forEach(([task, title, qty, unit, editable, hyp]) =>
+    card.append(row(title, editable ? "" : "входит в составную работу", valueBox(qty, unit, editable, "q", task), undefined, !editable, hyp)));
   app.append(card);
   if ((data.n || []).length) {
     const d = el("details");
@@ -200,13 +212,13 @@ function renderVolumes(app) {
 
 function renderEstimate(app) {
   app.append(el("h1", "", "Смета"), el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Объёмы можно поправить."));
-  if ((data.w || []).length) app.append(notes(data.w, "warn"));
+  app.append(warnings(data.w, data.b.some(b => b[7])));
   const card = el("div", "card");
-  data.b.forEach(([task, title, qty, unit, editable, sum, items]) => {
+  data.b.forEach(([task, title, qty, unit, editable, sum, items, hyp]) => {
     const d = el("details");
     const s = el("summary");
     const value = qty === null || qty === undefined ? null : valueBox(qty, unit, editable, "q", task);
-    s.append(row(title, items.length + " поз.", value, money(sum), !editable));
+    s.append(row(title, items.length + " поз.", value, money(sum), !editable, hyp));
     value && value.addEventListener("click", e => e.preventDefault());  // клик по полю не раскрывает список
     const list = el("div", "items");
     items.forEach(([code, name, q, u, price, cost, coef]) => {
