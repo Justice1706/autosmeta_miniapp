@@ -62,6 +62,19 @@
   .must { color: #e5484d; font-weight: 700; }   /* «!» укрывки - обязательно к ручному заполнению */
   .must-note { color: #e5484d; }
   .err { color: #e5484d; margin: 12px 2px; }
+  .room { background: var(--sec); border-radius: 12px; padding: 12px; margin: 0 0 12px; }
+  .room .head { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .room .head input { flex: 1; width: auto; text-align: left; font-weight: 600; }
+  .room .del { background: none; border: 0; color: var(--hint); font-size: 20px; cursor: pointer; padding: 4px 8px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+  .grid label { display: block; font-size: 12px; color: var(--hint); }
+  .grid input { width: 100%; margin-top: 3px; }
+  .wet { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
+  .wet input { width: auto; margin: 0; }
+  .addroom { width: 100%; padding: 12px; font: inherit; color: var(--accent); background: none;
+             border: 1px dashed var(--accent); border-radius: 12px; cursor: pointer; margin-bottom: 8px; }
+  .summary { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .summary:last-child { border-bottom: 0; }
   #fallback { display: none; margin-top: 16px; width: 100%; padding: 13px; font: inherit; font-weight: 600;
               color: #fff; background: var(--accent); border: 0; border-radius: 10px; }
 </style>
@@ -73,9 +86,11 @@
 
 <script>
 // Данные - в адресе: ?d=base64url(JSON) или ?z=base64url(zlib(JSON)) (длинная смета). Страницы (поле p):
-//   vol: {"r":[[task, название, объём, ед, можно_править, гипотеза]], "f":[факты], "w":[проверьте], "n":[пояснения]}
+//   rooms: {"r":[[название, пол м2, периметр м, высота м, проёмы м2, откосы м.п., стены м2 (необяз.), мокрая 1/0]], "m":"rooms|total"}
+//   vol: {"r":[[task, название, объём, ед, можно_править, гипотеза]], "f":[факты], "w":[проверьте], "n":[пояснения], "m":"rooms|total"}
 //   est: {"b":[[task, название, объём, ед, можно_править, сумма, [[код, позиция, кол-во, ед, цена, сумма, коэф]], гипотеза]],
-//         "x":[[task, название, ед, значение|null, сумма, группа cover|extra]], "t": итог, "a":[допущения], "w":[предупреждения], "u":[без цены]}
+//         "x":[[task, название, ед, значение|null, сумма, группа cover|extra]],
+//         "rm":[[помещение, сумма]] (режим по помещениям; у работы 9-й элемент - номер помещения, -1 - общее), "t": итог, "a":[допущения], "w":[предупреждения], "u":[без цены]}
 // Обратно - Telegram.WebApp.sendData(JSON): {"v":1,"p":..,"a":"ok"?,"q":{task: объём},"x":{task: объём|null}}
 const tg = window.Telegram ? window.Telegram.WebApp : null;
 const $ = id => document.getElementById(id);
@@ -143,6 +158,7 @@ function changes() {
 
 let data, page;
 function buttonText() {
+  if (page === "rooms") return "Рассчитать объёмы";
   if (changes().any) return page === "est" ? "Пересчитать смету" : "Пересчитать объёмы";
   return page === "est" ? "Закрыть" : "Рассчитать смету";
 }
@@ -152,7 +168,21 @@ function updateButton() {
   $("fallback").textContent = t;
 }
 
+const roomCards = [];   // {name, f, p, h, o, s, w, wet}
+function submitRooms() {
+  const rooms = [];
+  for (const c of roomCards) {
+    const vals = ["f", "p", "h", "o", "s", "w"].map(k => num(c[k].value));
+    if (vals.some(v => v === null)) { showError("Проверьте поля: нужно число не меньше 0."); return; }
+    if (!vals[0] && !vals[1] && !vals[5]) continue;   // пустое помещение пропускаем
+    rooms.push([c.name.value.trim(), ...vals, c.wet.checked ? 1 : 0]);
+  }
+  if (!rooms.length) { showError("Заполните хотя бы одно помещение: площадь пола, периметр или площадь стен."); return; }
+  if (tg && tg.sendData) tg.sendData(JSON.stringify({ v: 1, p: "rooms", rooms }));
+}
+
 function submit() {
+  if (page === "rooms") return submitRooms();
   const c = changes();
   if (c.bad) { $("msg").textContent = "Проверьте поля, выделенные красным: нужно число не меньше 0."; $("msg").className = "err"; c.bad.focus(); return; }
   let payload;
@@ -199,8 +229,47 @@ function calcNo() {
   return n ? " · №" + n : "";
 }
 
+function roomCard(list, r) {
+  const [name, f, p, h, o, sl, w, wet] = r;
+  const card = el("div", "room");
+  const head = el("div", "head");
+  const nameInp = el("input"); nameInp.type = "text"; nameInp.value = name || ""; nameInp.placeholder = "Название";
+  const del = el("button", "del", "✕"); del.title = "Удалить помещение";
+  head.append(nameInp, del);
+  const grid = el("div", "grid");
+  const mk = (label, val) => {
+    const lab = el("label", "", label); const inp = el("input");
+    inp.type = "text"; inp.inputMode = "decimal"; inp.value = val ? fmt(val) : ""; inp.placeholder = "—";
+    lab.append(inp); grid.append(lab); return inp;
+  };
+  const c = { name: nameInp, f: mk("Площадь пола, м²", f), p: mk("Периметр, м", p), h: mk("Высота, м", h),
+              o: mk("Проёмы, м²", o), s: mk("Откосы, м.п.", sl), w: mk("Стены, м² (если известны)", w) };
+  const wetLab = el("label", "wet"); const wetInp = el("input"); wetInp.type = "checkbox"; wetInp.checked = !!wet;
+  wetLab.append(wetInp, document.createTextNode("Мокрая зона (санузел)"));
+  c.wet = wetInp;
+  card.append(head, grid, wetLab);
+  list.push(c);
+  del.onclick = () => { const i = list.indexOf(c); if (i >= 0 && list.length > 1) { list.splice(i, 1); card.remove(); } };
+  return card;
+}
+
+function renderRooms(app) {
+  app.append(el("h1", "", "Помещения" + calcNo()));
+  app.append(el("p", "sub", "Для каждого помещения: площадь пола и периметр, высота, проёмы и откосы. " +
+    "Площадь стен считается как периметр × высота − проёмы, либо впишите её сами. Работы без привязки к комнате " +
+    "(укрывка, уголки) считаются на весь объект."));
+  const box = el("div");
+  data.r.forEach(r => box.append(roomCard(roomCards, r)));
+  const add = el("button", "addroom", "+ Добавить помещение");
+  add.onclick = () => box.append(roomCard(roomCards, ["Помещение " + (roomCards.length + 1), 0, 0, 0, 0, 0, 0, 0]));
+  app.append(box, add);
+  if (data.m === "rooms") app.append(el("p", "note", "Вернуться к общей площади можно кнопкой в чате."));
+}
+
 function renderVolumes(app) {
-  app.append(el("h1", "", "Объёмы работ" + calcNo()), el("p", "sub", "Проверьте цифры. Можно поправить прямо в полях."));
+  app.append(el("h1", "", "Объёмы работ" + calcNo()),
+    el("p", "sub", data.m === "rooms" ? "Сумма по всем помещениям. Размеры меняются в таблице «Помещения»."
+                                       : "Проверьте цифры. Можно поправить прямо в полях."));
   if ((data.f || []).length) {
     const f = el("div", "facts");
     data.f.forEach(t => f.append(el("span", "chip", t)));
@@ -221,8 +290,21 @@ function renderVolumes(app) {
 function renderEstimate(app) {
   app.append(el("h1", "", "Смета" + calcNo()), el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Объёмы можно поправить."));
   app.append(warnings(data.w, data.b.some(b => b[7])));
-  const card = el("div", "card");
-  data.b.forEach(([task, title, qty, unit, editable, sum, items, hyp]) => {
+  let card = el("div", "card");
+  let lastRoom = -2;
+  if ((data.rm || []).length) {
+    const sm = el("div", "card");
+    data.rm.forEach(([name, sum]) => sm.append((() => { const r = el("div", "summary"); r.append(el("span", "", name), el("span", "", money(sum))); return r; })()));
+    app.append(el("h2", "", "По помещениям"), sm);
+  }
+  data.b.forEach(([task, title, qty, unit, editable, sum, items, hyp, roomIdx]) => {
+    if ((data.rm || []).length && roomIdx !== lastRoom) {
+      lastRoom = roomIdx;
+      if (card.childNodes.length) app.append(card);
+      const rn = roomIdx >= 0 && roomIdx < data.rm.length ? data.rm[roomIdx][0] : "Общее по объекту";
+      app.append(el("h2", "", rn));
+      card = el("div", "card");
+    }
     const d = el("details");
     const s = el("summary");
     const value = qty === null || qty === undefined ? null : valueBox(qty, unit, editable, "q", task);
@@ -269,7 +351,7 @@ function renderEstimate(app) {
   const app = $("app");
   try {
     data = await readData();
-    page = data.p === "est" ? "est" : "vol";
+    page = data.p === "est" ? "est" : (data.p === "rooms" ? "rooms" : "vol");
     const ok = page === "est" ? (data.b || []).length || (data.x || []).length : (data.r || []).length;
     if (!ok) throw new Error("пустой список работ");
   } catch (e) {
@@ -278,7 +360,7 @@ function renderEstimate(app) {
     if (tg) tg.ready();
     return;
   }
-  page === "est" ? renderEstimate(app) : renderVolumes(app);
+  page === "est" ? renderEstimate(app) : (page === "rooms" ? renderRooms(app) : renderVolumes(app));
   if (tg && tg.initData !== undefined && tg.MainButton) {
     tg.ready();
     tg.expand();
