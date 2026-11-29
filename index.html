@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Автосмета</title>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <script>
   // Запоминаем адрес до загрузки скрипта Telegram: он работает с частью после «#»
   window.__startHash = location.hash;
@@ -191,8 +192,13 @@ function notes(list, cls) {
   return box;
 }
 
+function calcNo() {
+  const n = new URLSearchParams(window.__startSearch || location.search).get("n");
+  return n ? " · №" + n : "";
+}
+
 function renderVolumes(app) {
-  app.append(el("h1", "", "Объёмы работ"), el("p", "sub", "Проверьте цифры. Можно поправить прямо в полях."));
+  app.append(el("h1", "", "Объёмы работ" + calcNo()), el("p", "sub", "Проверьте цифры. Можно поправить прямо в полях."));
   if ((data.f || []).length) {
     const f = el("div", "facts");
     data.f.forEach(t => f.append(el("span", "chip", t)));
@@ -211,7 +217,7 @@ function renderVolumes(app) {
 }
 
 function renderEstimate(app) {
-  app.append(el("h1", "", "Смета"), el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Объёмы можно поправить."));
+  app.append(el("h1", "", "Смета" + calcNo()), el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Объёмы можно поправить."));
   app.append(warnings(data.w, data.b.some(b => b[7])));
   const card = el("div", "card");
   data.b.forEach(([task, title, qty, unit, editable, sum, items, hyp]) => {
@@ -265,6 +271,9 @@ function renderEstimate(app) {
   if (tg && tg.initData !== undefined && tg.MainButton) {
     tg.ready();
     tg.expand();
+    // Telegram Desktop сворачивает окно вместо закрытия и потом показывает его снова со старыми данными.
+    // Свернули или ушли из окна - закрываем: следующая кнопка откроет свежий расчёт.
+    if (tg.onEvent) tg.onEvent("deactivated", () => tg.close());
     tg.MainButton.onClick(submit);
     tg.MainButton.show();
   } else {
