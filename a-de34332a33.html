@@ -31,6 +31,9 @@
   .card { background: var(--sec); border-radius: 12px; padding: 4px 12px; margin: 0 0 12px; }
   .row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .row:last-child { border-bottom: 0; }
+  .row.gone { display: none; }
+  .x { background: none; border: 0; color: var(--hint); font-size: 15px; line-height: 1; padding: 4px 2px 4px 6px; cursor: pointer; opacity: .7; }
+  .x:hover { opacity: 1; color: #e5484d; }
   /* в смете каждая работа - отдельный раскрывающийся блок: разделитель рисуем между блоками */
   .card > details { border-bottom: 1px solid var(--line); }
   .card > details:last-child { border-bottom: 0; }
@@ -156,10 +159,11 @@ function changes() {
   return { q, x, bad, any: Object.keys(q).length + Object.keys(x).length > 0 };
 }
 
+const removed = new Set();   // работы, убранные крестиком в окне объёмов
 let data, page;
 function buttonText() {
   if (page === "rooms") return "Рассчитать объёмы";
-  if (changes().any) return page === "est" ? "Пересчитать смету" : "Пересчитать объёмы";
+  if (changes().any || removed.size) return page === "est" ? "Пересчитать смету" : "Пересчитать объёмы";
   return page === "est" ? "Закрыть" : "Рассчитать смету";
 }
 function updateButton() {
@@ -186,7 +190,7 @@ function submit() {
   const c = changes();
   if (c.bad) { $("msg").textContent = "Проверьте поля, выделенные красным: нужно число не меньше 0."; $("msg").className = "err"; c.bad.focus(); return; }
   let payload;
-  if (c.any) payload = { v: 1, p: page, q: c.q, x: c.x };
+  if (c.any || removed.size) payload = { v: 1, p: page, q: c.q, x: c.x, del: [...removed] };
   else if (page === "vol") payload = { v: 1, p: "vol", a: "ok" };
   else { if (tg) tg.close(); return; }
   if (tg && tg.sendData) tg.sendData(JSON.stringify(payload));  // закрывает окно, бот получает web_app_data
@@ -224,11 +228,6 @@ function notes(list, cls) {
   return box;
 }
 
-function calcNo() {
-  const n = new URLSearchParams(window.__startSearch || location.search).get("n");
-  return n ? " · №" + n : "";
-}
-
 function roomCard(list, r) {
   const [name, f, p, h, o, sl, w, wet] = r;
   const card = el("div", "room");
@@ -254,7 +253,7 @@ function roomCard(list, r) {
 }
 
 function renderRooms(app) {
-  app.append(el("h1", "", "Помещения" + calcNo()));
+  app.append(el("h1", "", "Помещения"));
   app.append(el("p", "sub", "Для каждого помещения: площадь пола и периметр, высота, проёмы и откосы. " +
     "Площадь стен считается как периметр × высота − проёмы, либо впишите её сами. Работы без привязки к комнате " +
     "(укрывка, уголки) считаются на весь объект."));
@@ -267,7 +266,7 @@ function renderRooms(app) {
 }
 
 function renderVolumes(app) {
-  app.append(el("h1", "", "Объёмы работ" + calcNo()),
+  app.append(el("h1", "", "Объёмы работ"),
     el("p", "sub", data.m === "rooms" ? "Сумма по всем помещениям. Размеры меняются в таблице «Помещения»."
                                        : "Проверьте цифры. Можно поправить прямо в полях."));
   if ((data.f || []).length) {
@@ -277,8 +276,22 @@ function renderVolumes(app) {
   }
   app.append(warnings(data.w, data.r.some(r => r[5])));
   const card = el("div", "card");
-  data.r.forEach(([task, title, qty, unit, editable, hyp]) =>
-    card.append(row(title, editable ? "" : "входит в составную работу", valueBox(qty, unit, editable, "q", task), undefined, !editable, hyp)));
+  data.r.forEach(([task, title, qty, unit, editable, hyp, removable]) => {
+    const r = row(title, editable ? "" : (removable ? "" : "входит в составную работу"), valueBox(qty, unit, editable, "q", task), undefined, !editable, hyp);
+    if (removable) {
+      const x = el("button", "x", "✕");
+      x.title = "Убрать работу";
+      x.onclick = () => {
+        removed.add(task);
+        r.classList.add("gone");
+        const inp = r.querySelector("input");   // убранная работа не участвует в проверке полей
+        if (inp) { const k = fields.findIndex(f => f.inp === inp); if (k >= 0) fields.splice(k, 1); }
+        updateButton();
+      };
+      r.append(x);
+    }
+    card.append(r);
+  });
   app.append(card);
   if ((data.n || []).length) {
     const d = el("details");
@@ -288,7 +301,7 @@ function renderVolumes(app) {
 }
 
 function renderEstimate(app) {
-  app.append(el("h1", "", "Смета" + calcNo()), el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Объёмы можно поправить."));
+  app.append(el("h1", "", "Смета"), el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Объёмы можно поправить."));
   app.append(warnings(data.w, data.b.some(b => b[7])));
   let card = el("div", "card");
   let lastRoom = -2;
