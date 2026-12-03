@@ -34,6 +34,32 @@
   .row.gone { display: none; }
   .x { background: none; border: 0; color: var(--hint); font-size: 15px; line-height: 1; padding: 4px 2px 4px 6px; cursor: pointer; opacity: .7; }
   .x:hover { opacity: 1; color: #e5484d; }
+  .work { border-bottom: 1px solid var(--line); }
+  .work:last-child { border-bottom: 0; }
+  .work > .row { border-bottom: 0; }
+  .work.gone { display: none; }
+  .chev { background: none; border: 0; color: var(--hint); font-size: 13px; cursor: pointer; padding: 4px 6px 4px 0; flex: none; }
+  .steps { display: none; padding: 0 0 8px 14px; }
+  .work.open > .steps { display: block; }
+  .step { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; color: var(--hint); }
+  .step .sn { flex: 1; overflow-wrap: anywhere; }
+  .step.skipped .sn, .items .skipped span { text-decoration: line-through; opacity: .55; }
+  .items .line { align-items: center; }
+  .alert { border-left: 4px solid #ff8a00; background: color-mix(in srgb, #ff8a00 12%, transparent); padding: 10px 12px;
+           border-radius: 8px; margin: 0 0 14px; font-weight: 600; font-size: 14px; }
+  .titlebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .plus { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 22px;
+          line-height: 1; cursor: pointer; flex: none; }
+  .addwide { width: 100%; padding: 12px; font: inherit; color: var(--accent); background: none;
+             border: 1px dashed var(--accent); border-radius: 12px; cursor: pointer; margin: 0 0 12px; }
+  #search { position: fixed; inset: 0; background: var(--bg); z-index: 10; padding: 14px; overflow-y: auto; display: none; }
+  #search .bar { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
+  #search .bar input { flex: 1; width: auto; text-align: left; padding: 10px 12px; font-size: 16px; }
+  #search .cancel { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; }
+  .hit { padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .hit .hn { overflow-wrap: anywhere; }
+  .hit .hu { color: var(--hint); font-size: 12px; margin-top: 2px; }
+  .hit:active { background: var(--sec); }
   /* в смете каждая работа - отдельный раскрывающийся блок: разделитель рисуем между блоками */
   .card > details { border-bottom: 1px solid var(--line); }
   .card > details:last-child { border-bottom: 0; }
@@ -53,7 +79,7 @@
   details > summary { list-style: none; cursor: pointer; }
   details > summary::-webkit-details-marker { display: none; }
   .items { padding: 0 0 8px; font-size: 13px; color: var(--hint); }
-  .items div { display: flex; gap: 8px; padding: 3px 0; }
+  .items .line { display: flex; gap: 8px; padding: 3px 0; }
   .items span:first-child { flex: 1; }
   h2 { font-size: 13px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: .03em;
        margin: 18px 2px 6px; }
@@ -90,11 +116,13 @@
 <script>
 // Данные - в адресе: ?d=base64url(JSON) или ?z=base64url(zlib(JSON)) (длинная смета). Страницы (поле p):
 //   rooms: {"r":[[название, пол м2, периметр м, высота м, проёмы м2, откосы м.п., стены м2 (необяз.), мокрая 1/0]], "m":"rooms|total"}
-//   vol: {"r":[[task, название, объём, ед, можно_править, гипотеза]], "f":[факты], "w":[проверьте], "n":[пояснения], "m":"rooms|total"}
+//   vol: {"r":[[task, название, объём, ед, можно_править, гипотеза, можно_убрать, шаги [[код, название, кол-во, ед, вырезан 0/1]]]], "f":[факты], "w":[проверьте], "n":[пояснения], "m":"rooms|total"}
 //   est: {"b":[[task, название, объём, ед, можно_править, сумма, [[код, позиция, кол-во, ед, цена, сумма, коэф]], гипотеза]],
 //         "x":[[task, название, ед, значение|null, сумма, группа cover|extra]],
 //         "rm":[[помещение, сумма]] (режим по помещениям; у работы 9-й элемент - номер помещения, -1 - общее), "t": итог, "a":[допущения], "w":[предупреждения], "u":[без цены]}
-// Обратно - Telegram.WebApp.sendData(JSON): {"v":1,"p":..,"a":"ok"?,"q":{task: объём},"x":{task: объём|null}}
+// Обратно - Telegram.WebApp.sendData(JSON): {"v":1,"p":..,"a":"ok"?,"q":{task: объём},"x":{task: объём|null},"del":[task],
+//   "skip_add":{task:[код шага]},"skip_del":{task:[код шага]},"add":[{"code":код прайса,"qty":число}]}
+// Каталог для поиска по «+»: catalog.json рядом со страницей: [[код, название, единица], ...] (без цен).
 const tg = window.Telegram ? window.Telegram.WebApp : null;
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
@@ -147,8 +175,19 @@ function input(value, kind, task) {
   return inp;
 }
 
+const skipAdd = {}, skipDel = {};   // работа -> Set кодов шагов, вырезанных / возвращённых
+const addedItems = [];              // позиции из прайса, добавленные «+»: {code, inp}
+function setStep(tid, code, initial, skipped) {
+  const a = skipAdd[tid] || (skipAdd[tid] = new Set()), d = skipDel[tid] || (skipDel[tid] = new Set());
+  a.delete(code); d.delete(code);
+  if (skipped && !initial) a.add(code);
+  if (!skipped && initial) d.add(code);
+}
+const stepsChanged = () => Object.values(skipAdd).some(x => x.size) || Object.values(skipDel).some(x => x.size);
+const setsToObj = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v.size).map(([k, v]) => [k, [...v]]));
+
 function changes() {
-  const q = {}, x = {};
+  const q = {}, x = {}, add = [];
   let bad = null;
   for (const { task, inp, kind } of fields) {
     const v = num(inp.value);
@@ -156,7 +195,12 @@ function changes() {
     if (v === Number(inp.dataset.orig)) continue;
     if (kind === "q") q[task] = v; else x[task] = v > 0 ? v : null;
   }
-  return { q, x, bad, any: Object.keys(q).length + Object.keys(x).length > 0 };
+  for (const a of addedItems) {
+    const v = num(a.inp.value);
+    if (v === null) { bad = bad || a.inp; continue; }
+    if (v > 0) add.push({ code: a.code, qty: v });
+  }
+  return { q, x, add, bad, any: Object.keys(q).length + Object.keys(x).length + add.length > 0 || stepsChanged() };
 }
 
 const removed = new Set();   // работы, убранные крестиком в окне объёмов
@@ -190,7 +234,8 @@ function submit() {
   const c = changes();
   if (c.bad) { $("msg").textContent = "Проверьте поля, выделенные красным: нужно число не меньше 0."; $("msg").className = "err"; c.bad.focus(); return; }
   let payload;
-  if (c.any || removed.size) payload = { v: 1, p: page, q: c.q, x: c.x, del: [...removed] };
+  if (c.any || removed.size) payload = { v: 1, p: page, q: c.q, x: c.x, del: [...removed], skip_add: setsToObj(skipAdd),
+                                        skip_del: setsToObj(skipDel), add: c.add };
   else if (page === "vol") payload = { v: 1, p: "vol", a: "ok" };
   else { if (tg) tg.close(); return; }
   if (tg && tg.sendData) tg.sendData(JSON.stringify(payload));  // закрывает окно, бот получает web_app_data
@@ -226,6 +271,103 @@ function notes(list, cls) {
   const box = el("div");
   (list || []).forEach(t => box.append(el("p", "note " + (cls || ""), t)));
   return box;
+}
+
+// ---------- «+»: поиск позиции в прайсе и добавление вручную
+let catalogIdx = null;
+// «шпаклёвка» и «шпатлёвка» - одно и то же; ё = е
+const norm = t => String(t).toLowerCase().replace(/ё/g, "е").replace(/шпакл/g, "шпатл").replace(/штукатурк/g, "штукатур").replace(/керамогранит/g, "керамогранит");
+const words = t => norm(t).split(/[^а-яa-z0-9]+/).filter(Boolean);
+async function loadCatalog() {
+  if (catalogIdx) return catalogIdx;
+  const r = await fetch("catalog.json", { cache: "no-cache" });
+  if (!r.ok) throw new Error("каталог прайса не загрузился");
+  catalogIdx = (await r.json()).map(([code, name, unit]) => ({ code, name, unit, low: norm(name), w: words(name) }));
+  return catalogIdx;
+}
+function searchCatalog(q) {
+  const toks = words(q).filter(t => t.length >= 2);
+  if (!toks.length) return [];
+  const res = [];
+  for (const it of catalogIdx) {
+    let score = 0, ok = true;
+    for (const t of toks) {
+      let best = 0;
+      for (const w of it.w) {
+        if (w.startsWith(t)) { best = 3; break; }
+        // окончания: «ниша» -> «ниш», «шпатлёвка» -> «шпатлёвк», «розетки» -> «розетк»
+        if (w.length <= t.length + (t.length <= 4 ? 1 : 2)) {   // только близкие по длине слова (иначе «трап» цепляет «трасса»)
+          if (t.length >= 4 && w.startsWith(t.slice(0, t.length - 1))) best = Math.max(best, 2);
+          else if (t.length >= 6 && w.startsWith(t.slice(0, t.length - 2))) best = Math.max(best, 2);
+        }
+      }
+      if (!best && it.low.includes(t)) best = 1;
+      if (!best) { ok = false; break; }
+      score += best;
+    }
+    if (ok) res.push([score, it]);
+  }
+  res.sort((a, b) => b[0] - a[0] || a[1].name.length - b[1].name.length);
+  return res.slice(0, 15).map(x => x[1]);
+}
+function addPosition(card, item) {
+  const ex = addedItems.find(a => a.code === item.code);
+  if (ex) { ex.inp.focus(); return; }
+  const work = el("div", "work");
+  const inp = el("input");
+  inp.type = "text"; inp.inputMode = "decimal"; inp.placeholder = "0";
+  inp.addEventListener("input", () => { inp.classList.toggle("bad", num(inp.value) === null); updateButton(); });
+  const val = el("div", "val");
+  val.append(inp, el("span", "unit", item.unit));
+  const r = row(item.name, "Добавлено вручную: введите количество", val);
+  const x = el("button", "x", "✕"); x.title = "Убрать";
+  x.onclick = () => { work.remove(); const i = addedItems.findIndex(a => a.code === item.code); if (i >= 0) addedItems.splice(i, 1); updateButton(); };
+  r.append(x);
+  work.append(r);
+  card.style.display = "";
+  card.prepend(work);
+  addedItems.push({ code: item.code, inp });
+  inp.focus();
+  updateButton();
+}
+async function openSearch(card) {
+  let box = $("search");
+  if (!box) {
+    box = el("div"); box.id = "search";
+    const bar = el("div", "bar");
+    const q = el("input"); q.type = "text"; q.placeholder = "Название работы из прайса…";
+    const cancel = el("button", "cancel", "Закрыть");
+    bar.append(q, cancel);
+    const list = el("div"); list.id = "hits";
+    box.append(bar, list);
+    document.body.append(box);
+    cancel.onclick = () => { box.style.display = "none"; };
+    q.addEventListener("input", () => {
+      list.replaceChildren();
+      if (!catalogIdx) return;
+      const hits = searchCatalog(q.value);
+      if (!hits.length && q.value.trim().length >= 2) list.append(el("p", "note", "Ничего не нашлось. Попробуйте другое слово."));
+      hits.forEach(it => {
+        const h = el("div", "hit");
+        h.append(el("div", "hn", it.name), el("div", "hu", "единица: " + it.unit));
+        h.onclick = () => { box.style.display = "none"; q.value = ""; list.replaceChildren(); addPosition(box._card, it); };
+        list.append(h);
+      });
+    });
+  }
+  box._card = card;
+  box.style.display = "block";
+  const q = box.querySelector("input"), list = $("hits");
+  list.replaceChildren(el("p", "note", "Загружаю прайс…"));
+  try { await loadCatalog(); list.replaceChildren(el("p", "note", "Введите слово: например «шпаклёвка», «плитка», «розетка».")); }
+  catch (e) { list.replaceChildren(el("p", "err", e.message)); }
+  q.focus();
+}
+function plusButton(card) {
+  const b = el("button", "plus", "+");
+  b.title = "Добавить позицию из прайса";
+  b.onclick = () => openSearch(card);
+  return b;
 }
 
 function roomCard(list, r) {
@@ -265,34 +407,72 @@ function renderRooms(app) {
   if (data.m === "rooms") app.append(el("p", "note", "Вернуться к общей площади можно кнопкой в чате."));
 }
 
+function stepsBox(task, steps) {
+  const box = el("div", "steps");
+  steps.forEach(([code, name, q, u, sk]) => {
+    const line = el("div", "step" + (sk ? " skipped" : ""));
+    line.append(el("span", "sn", name), el("span", "", `${fmt(q)} ${u}`));
+    const b = el("button", "x", sk ? "↺" : "✕");
+    b.title = sk ? "Вернуть шаг" : "Убрать шаг (например, стены уже ошкурены)";
+    b.onclick = () => {
+      const now = !line.classList.contains("skipped");
+      line.classList.toggle("skipped", now);
+      b.textContent = now ? "↺" : "✕";
+      setStep(task, code, !!sk, now);
+      updateButton();
+    };
+    line.append(b);
+    box.append(line);
+  });
+  return box;
+}
+
 function renderVolumes(app) {
-  app.append(el("h1", "", "Объёмы работ"),
-    el("p", "sub", data.m === "rooms" ? "Сумма по всем помещениям. Размеры меняются в таблице «Помещения»."
-                                       : "Проверьте цифры. Можно поправить прямо в полях."));
+  const card = el("div", "card");
+  const tb = el("div", "titlebar");
+  tb.append(el("h1", "", "Объёмы работ"), plusButton(card));
+  app.append(tb, el("p", "sub", data.m === "rooms" ? "Сумма по всем помещениям. Размеры меняются в таблице «Помещения»."
+                                                    : "Проверьте цифры. Можно поправить прямо в полях."));
+  app.append(el("div", "alert", "Проверьте, все ли работы учтены. Если чего-то не хватает, нажмите «+» (вверху справа или под списком) " +
+                                "и найдите позицию в прайсе. Лишний шаг внутри работы (например, шлифовку) можно убрать: раскройте работу стрелкой ▸."));
   if ((data.f || []).length) {
     const f = el("div", "facts");
     data.f.forEach(t => f.append(el("span", "chip", t)));
     app.append(f);
   }
   app.append(warnings(data.w, data.r.some(r => r[5])));
-  const card = el("div", "card");
-  data.r.forEach(([task, title, qty, unit, editable, hyp, removable]) => {
-    const r = row(title, editable ? "" : (removable ? "" : "входит в составную работу"), valueBox(qty, unit, editable, "q", task), undefined, !editable, hyp);
+  data.r.forEach(([task, title, qty, unit, editable, hyp, removable, steps]) => {
+    steps = steps || [];
+    const multi = steps.length > 1;
+    const work = el("div", "work");
+    const meta = multi ? steps.length + " шагов" : (editable ? "" : (removable ? "" : "входит в составную работу"));
+    const r = row(title, task.startsWith("extra:") ? "Добавлено вручную" : meta, valueBox(qty, unit, editable, "q", task), undefined, !editable, hyp);
+    if (multi) {
+      const chev = el("button", "chev", "▸");
+      chev.title = "Показать шаги работы";
+      chev.onclick = () => { const o = work.classList.toggle("open"); chev.textContent = o ? "▾" : "▸"; };
+      r.insertBefore(chev, r.firstChild);
+    }
     if (removable) {
       const x = el("button", "x", "✕");
       x.title = "Убрать работу";
       x.onclick = () => {
         removed.add(task);
-        r.classList.add("gone");
+        work.classList.add("gone");
         const inp = r.querySelector("input");   // убранная работа не участвует в проверке полей
         if (inp) { const k = fields.findIndex(f => f.inp === inp); if (k >= 0) fields.splice(k, 1); }
         updateButton();
       };
       r.append(x);
     }
-    card.append(r);
+    work.append(r);
+    if (multi) work.append(stepsBox(task, steps));
+    card.append(work);
   });
   app.append(card);
+  const wide = el("button", "addwide", "+ Добавить позицию из прайса");
+  wide.onclick = () => openSearch(card);
+  app.append(wide);
   if ((data.n || []).length) {
     const d = el("details");
     d.append(el("summary", "note", "Как посчитано ▾"), notes(data.n));
@@ -301,7 +481,12 @@ function renderVolumes(app) {
 }
 
 function renderEstimate(app) {
-  app.append(el("h1", "", "Смета"), el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Объёмы можно поправить."));
+  const addCard = el("div", "card");
+  addCard.style.display = "none";   // «Добавлено вами»: появляется после первого «+»
+  const tb = el("div", "titlebar");
+  tb.append(el("h1", "", "Смета"), plusButton(addCard));
+  app.append(tb, el("p", "sub", "Нажмите на работу, чтобы увидеть позиции прайса. Лишнюю позицию можно убрать крестиком, объёмы поправить в полях, недостающую работу добавить через «+»."));
+  app.append(addCard);
   app.append(warnings(data.w, data.b.some(b => b[7])));
   let card = el("div", "card");
   let lastRoom = -2;
@@ -325,10 +510,29 @@ function renderEstimate(app) {
     value && value.addEventListener("click", e => e.preventDefault());  // клик по полю не раскрывает список
     const list = el("div", "items");
     items.forEach(([code, name, q, u, price, cost, coef]) => {
-      const line = el("div");
+      const line = el("div", "line");
       line.append(el("span", "", `${name}: ${fmt(q)} ${u} × ${fmt(price)}${coef ? " " + coef : ""}`), el("span", "", money(cost)));
+      if (!task.startsWith("extra:") && items.length > 1) {   // вырезать шаг многослойной работы
+        const b = el("button", "x", "✕");
+        b.title = "Убрать эту позицию из работы";
+        b.onclick = e => {
+          e.preventDefault();
+          const now = !line.classList.contains("skipped");
+          line.classList.toggle("skipped", now);
+          b.textContent = now ? "↺" : "✕";
+          setStep(task, code, false, now);
+          updateButton();
+        };
+        line.append(b);
+      }
       list.append(line);
     });
+    if (task.startsWith("extra:")) {   // позиция, добавленная вручную, убирается целиком
+      const xb = el("button", "x", "✕");
+      xb.title = "Убрать позицию";
+      xb.onclick = e => { e.preventDefault(); e.stopPropagation(); removed.add(task); d.style.display = "none"; updateButton(); };
+      s.firstChild.append(xb);
+    }
     d.append(s, list);
     card.append(d);
   });
