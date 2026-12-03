@@ -47,6 +47,8 @@
   .items .line { align-items: center; }
   .items .pl { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   .items input.price { width: 64px; padding: 2px 5px; font-size: 13px; }
+  .prices { display: flex; flex-direction: column; gap: 2px; }
+  .prices input.price { width: 64px; padding: 2px 5px; font-size: 13px; }
   .alert { border-left: 4px solid #ff8a00; background: color-mix(in srgb, #ff8a00 12%, transparent); padding: 10px 12px;
            border-radius: 8px; margin: 0 0 14px; font-weight: 600; font-size: 14px; }
   .titlebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -559,7 +561,26 @@ function renderEstimate(app) {
     card.append(d);
   });
   app.append(card);
-  const xrow = ([task, title, unit, value, sum]) => row(title, "", valueBox(value, unit, true, "x", task), value ? money(sum) : "");
+  const xrow = ([task, title, unit, value, sum, , prices]) => {
+    const r = row(title, "", valueBox(value, unit, true, "x", task), value ? money(sum) : "");
+    const box = el("div", "m prices");
+    (prices || []).forEach(([code, u, price]) => {
+      const pin = el("input"); pin.type = "text"; pin.inputMode = "decimal"; pin.value = fmt(price); pin.className = "price";
+      pin.dataset.orig = String(price); pin.dataset.code = code;
+      pin.addEventListener("input", () => {
+        const v = num(pin.value);
+        pin.classList.toggle("bad", v === null);
+        pin.classList.toggle("changed", v !== null && v !== Number(pin.dataset.orig));
+        document.querySelectorAll(`input.price[data-code="${code}"]`).forEach(o => { if (o !== pin) o.value = pin.value; });
+        updateButton();
+      });
+      priceFields.push({ code, inp: pin });
+      const w = el("span", "pl"); w.append(document.createTextNode("цена "), pin, document.createTextNode(" ₽/" + u));
+      box.append(w);
+    });
+    if (prices && prices.length) r.querySelector(".name").append(box);
+    return r;
+  };
   const cover = (data.x || []).filter(x => x[5] === "cover");
   const other = (data.x || []).filter(x => x[5] !== "cover");
   if (cover.length) {
