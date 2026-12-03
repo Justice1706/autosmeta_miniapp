@@ -45,6 +45,8 @@
   .step .sn { flex: 1; overflow-wrap: anywhere; }
   .step.skipped .sn, .items .skipped span { text-decoration: line-through; opacity: .55; }
   .items .line { align-items: center; }
+  .items .pl { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .items input.price { width: 64px; padding: 2px 5px; font-size: 13px; }
   .alert { border-left: 4px solid #ff8a00; background: color-mix(in srgb, #ff8a00 12%, transparent); padding: 10px 12px;
            border-radius: 8px; margin: 0 0 14px; font-weight: 600; font-size: 14px; }
   .titlebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -157,6 +159,7 @@ async function readData() {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+const priceFields = [];   // {code, inp}: цена позиции прайса, правится в окне сметы
 const fields = [];   // {task, inp, kind: "q"|"x"}
 function input(value, kind, task) {
   const inp = el("input");
@@ -200,7 +203,13 @@ function changes() {
     if (v === null) { bad = bad || a.inp; continue; }
     if (v > 0) add.push({ code: a.code, qty: v });
   }
-  return { q, x, add, bad, any: Object.keys(q).length + Object.keys(x).length + add.length > 0 || stepsChanged() };
+  const pr = {};
+  for (const { code, inp } of priceFields) {
+    const v = num(inp.value);
+    if (v === null) { bad = bad || inp; continue; }
+    if (v !== Number(inp.dataset.orig)) pr[code] = v;
+  }
+  return { q, x, add, pr, bad, any: Object.keys(q).length + Object.keys(x).length + Object.keys(pr).length + add.length > 0 || stepsChanged() };
 }
 
 const removed = new Set();   // работы, убранные крестиком в окне объёмов
@@ -235,7 +244,7 @@ function submit() {
   if (c.bad) { $("msg").textContent = "Проверьте поля, выделенные красным: нужно число не меньше 0."; $("msg").className = "err"; c.bad.focus(); return; }
   let payload;
   if (c.any || removed.size) payload = { v: 1, p: page, q: c.q, x: c.x, del: [...removed], skip_add: setsToObj(skipAdd),
-                                        skip_del: setsToObj(skipDel), add: c.add };
+                                        skip_del: setsToObj(skipDel), add: c.add, pr: c.pr };
   else if (page === "vol") payload = { v: 1, p: "vol", a: "ok" };
   else { if (tg) tg.close(); return; }
   if (tg && tg.sendData) tg.sendData(JSON.stringify(payload));  // закрывает окно, бот получает web_app_data
@@ -511,7 +520,20 @@ function renderEstimate(app) {
     const list = el("div", "items");
     items.forEach(([code, name, q, u, price, cost, coef]) => {
       const line = el("div", "line");
-      line.append(el("span", "", `${name}: ${fmt(q)} ${u} × ${fmt(price)}${coef ? " " + coef : ""}`), el("span", "", money(cost)));
+      const pin = el("input"); pin.type = "text"; pin.inputMode = "decimal"; pin.value = fmt(price); pin.className = "price";
+      pin.dataset.orig = String(price);
+      pin.addEventListener("input", () => {
+        const v = num(pin.value);
+        pin.classList.toggle("bad", v === null);
+        pin.classList.toggle("changed", v !== null && v !== Number(pin.dataset.orig));
+        document.querySelectorAll(`input.price[data-code="${code}"]`).forEach(o => { if (o !== pin) o.value = pin.value; });
+        updateButton();
+      });
+      pin.dataset.code = code; priceFields.push({ code, inp: pin });
+      const lab = el("span", "", `${name}: ${fmt(q)} ${u} ×`);
+      const tail = el("span", "", coef || "");
+      const left = el("span", "pl"); left.append(lab, pin, tail);
+      line.append(left, el("span", "", money(cost)));
       if (!task.startsWith("extra:") && items.length > 1) {   // вырезать шаг многослойной работы
         const b = el("button", "x", "✕");
         b.title = "Убрать эту позицию из работы";
